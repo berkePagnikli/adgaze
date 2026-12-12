@@ -5,6 +5,8 @@ Bu sürüm, aşağıdaki kombinasyonla kuruldu:
 
 Kamera ekranın üzerine yerleştirilmiş kabul edilir. Bir kişinin "ekrana bakması", kabaca kameraya bakması demektir.
 
+Hazır videoları ve sonuçları komut çalıştırmadan görmek için [örnek çıktıları inceleme](#örnek-çıktıları-inceleme) bölümünden başlayın.
+
 ## 1. Akış
 
 ```
@@ -46,7 +48,7 @@ Her adım `pipeline/` klasöründe ayrı bir dosyadır:
 
 ### Adım 5: Karar kuralı
 
-- Yüz bulunamadıysa sonuç **BELİRSİZ** olur.
+- Yüz bulunamadıysa veya baş ya da bakış yönü ölçülemediyse sonuç **BELİRSİZ** olur.
 - Aşağıdaki iki koşul birlikte sağlanıyorsa **BAKIYOR**, sağlanmıyorsa **BAKMIYOR** olur:
   - **Bakış kameraya yönelik:** `|gaze_yaw| ≤ 20°` ve `|gaze_pitch| ≤ 20°`.
   - **Baş kabaca ekrana dönük:** `|head_yaw| ≤ 35°` ve `|head_pitch| ≤ 30°`. Bu bir güvenlik kontrolüdür, çünkü L2CS yandan görünen yüzlerde güvenilmez olabilir.
@@ -57,7 +59,7 @@ Her adım `pipeline/` klasöründe ayrı bir dosyadır:
 - **Yumuşatma (çoğunluk oyu):** Her kişi için son 5 kesin karar tutulur. "Kesin" burada BAKIYOR veya BAKMIYOR demek; BELİRSİZ kareler sayılmaz. Kişinin durumu, bu kararların yarısından fazlası neyse o olur. Böylece modelin tek bir karede yaptığı hata durumu değiştirmez.
   - Örnek: ham kararlar `1 1 0 1 1` ise durum BAKIYOR kalır; aradaki tek `0` azınlıkta kalır.
   - Bedeli: gerçek bir değişiklik (bakmaya başlama veya bırakma) üst üste 3 karar gerektirdiği için ~2 kare (24 fps'te ~0,1 s) geç algılanır.
-- **BELİRSİZ kareler:** Kişi takip ediliyor ama yüzü bulunamamış, yani o karede bakışa dair ölçüm yok. Bu, modelin emin olmaması demek değil; yüz bulunduğu sürece her zaman kesin karar verilir.
+- **BELİRSİZ kareler:** Kişi takip ediliyor ama o karede baş veya bakış yönü ölçümü eksik. Bu, örneğin kişiye bir yüz atanamadığında olur. İki ölçüm de varsa BAKIYOR veya BAKMIYOR kararı verilir.
   - Yüz şu durumlarda bulunamaz: arkası dönük veya tam profil; uzakta ve yüz çok küçük; yüz kapalı, karanlık veya bulanık (güven < 0,6); ya da yüz bulundu ama kişi kutusunun üst yarısında olmadığı için bu kişiye atanamadı.
   - Kural: 6 kareye kadar (24 fps'te 0,25 s) son durum korunur, sonra BAKMIYOR sayılır. Kısa boşluklar genelde dedektör hatasıdır (baş dönerken anlık kayıp, bulanık kare). Uzun süre yüzü kameradan görünmeyen biri ise büyük olasılıkla ekrana bakmıyordur.
   - Test videolarında etiketli kişilerin 76 belirsiz karesinin hiçbirinde kişi gerçekte ekrana bakmıyordu (girerken, arkasını dönerken, uzaktayken).
@@ -68,9 +70,9 @@ Her adım `pipeline/` klasöründe ayrı bir dosyadır:
 
 ### Adım 7: Analitik
 
-- 0,5 s'den kısa izlenen kişiler (yanlış tespit veya anlık geçiş) sayılmaz.
-- 0,5 s'den uzun bakan kişi **izleyici** sayılır.
-- Video özeti şunları içerir: kişi sayısı, izleyici sayısı, izleyici oranı, toplam/ortalama kalma süresi ve izleyici başına ortalama izleme süresi.
+- 0,5 s'den kısa süre takip edilen kişiler (yanlış tespit veya anlık geçiş) sayılmaz.
+- En az 0,5 s bakan kişi **izleyici** sayılır.
+- Video özeti kişi ve izleyici sayılarını, izleyici oranını, toplam ve ortalama kalma süresini, toplam bakma süresini ve izleyici başına ortalama bakma süresini içerir.
 
 ## 2. Klasör yapısı
 
@@ -109,14 +111,38 @@ python scripts/evaluate.py
 python scripts/evaluate.py --runs runs/yaw25
 ```
 
-Her video için `runs/<video>/` altına şunlar yazılır:
+### Örnek çıktıları inceleme
 
-| Dosya | İçerik |
-|---|---|
-| `frames.csv` | Her kare × kişi için bir satır: kişi ve yüz kutusu, baş açıları, bakış açıları, ham karar (`raw`: 1/0/-1) ve filtrelenmiş karar (`looking`: 1/0). |
-| `persons.csv` | Her kişi (ID) için: ilk/son kare, kalma süresi, izleme süresi, izleme oranı, yüz görünme oranı, izleyici mi. |
-| `summary.json` | Video özeti (Adım 7), hız ve kullanılan parametreler. |
-| `annotated.mp4` | Görselleştirme. Yeşil: bakıyor, kırmızı: bakmıyor, beyaz kutu: yüz, sarı ok: L2CS bakış yönü. `?` işareti o karede yüz olmadığını gösterir. |
+Altı örnek videonun hazır sonuçları [runs/](runs/) altında, her video için ayrı bir klasörde (`runs/<video>/`) bulunur. Aşağıdaki bağlantılar `man` örneğini açar; diğer videoların çıktıları da aynı şekilde okunur.
+
+#### 1. Video üzerindeki tespitler: [annotated.mp4](runs/man/annotated.mp4)
+
+- **Kişi kutusu ve ID:** Yeşil kutu ve `LOOKING` etiketi ekrana bakıyor, kırmızı kutu ve `not` etiketi bakmıyor anlamına gelir. Renk, zamansal filtreden geçmiş kararı gösterir.
+- **Beyaz kutu** tespit edilen yüzü, **sarı ok** modelin tahmin ettiği bakış yönünü gösterir. Sarı ok baş yönü değildir.
+- **`dwell`** kişinin o ana kadar görüntüde takip edildiği süreyi, **`watch`** ise o ana kadar ekrana baktığına karar verilen süreyi saniye cinsinden gösterir.
+- **`?`** o karede baş veya bakış yönü ölçümünün eksik olduğunu belirtir (örneğin kişiye yüz atanamadığında). Filtre önceki bakıyor/bakmıyor kararını kısa süre koruyabilir.
+
+**Baş yönü videoya ayrı olarak çizilmez.** [frames.csv](runs/man/frames.csv) dosyasında her kare ve kişi için kutu koordinatları, baş açıları (`head_yaw`, `head_pitch`, `head_roll`), bakış açıları (`gaze_yaw`, `gaze_pitch`), ham karar (`raw`) ve filtrelenmiş karar (`looking`) yer alır. Videodaki `frame` numarası ve kişi ID’si ile ilgili satırı bulabilirsiniz.
+
+#### 2. Video toplamları: [summary.json](runs/man/summary.json)
+
+| Alan | `man` örneği | Ne gösterir? |
+|---|---:|---|
+| `persons` | 3 | Kalma süresi eşiğini karşılayan takip ID sayısı. |
+| `viewers` | 1 | Bakma süresi eşiğini de karşılayan izleyici sayısı. Varsayılan eşik 0,5 saniyedir. |
+| `viewer_ratio` | 0,333 | İzleyicilerin sayılan kişilere oranı (yaklaşık %33,3). |
+| `total_watch_s` | 3,25 s | Sayılan kişilerin **toplam ekrana bakma süresi**. |
+| `total_dwell_s` | 8,38 s | Sayılan kişilerin görüntüde takip edildiği sürelerin toplamı; bakma süresi değildir. |
+| `mean_dwell_s` | 2,79 s | Sayılan kişi başına ortalama kalma süresi. |
+| `mean_watch_s_per_viewer` | 3,25 s | Yalnızca izleyici sayılan kişiler arasında ortalama bakma süresi. |
+
+Bu özet videonun sonunda gösterilmez; ayrı dosyadadır. Kişiler aynı anda takip edilebildiği için `total_dwell_s`, video uzunluğundan (`duration_s`) büyük olabilir. `processing_fps` işleme hızını, `config` ise kullanılan ayarları ve eşikleri belirtir.
+
+#### 3. Hangi kişi ne kadar baktı? [persons.csv](runs/man/persons.csv)
+
+`track_id` kişinin ayırt edici numarasıdır. **`watch_s`** kişinin tahmini toplam bakma süresi, `dwell_s` ise görüntüde takip edildiği toplam süredir. Örnekte **ID 6**, 6,21 saniye takip edilmiş, sistem bunun **3,25 saniyesini** ekrana bakma olarak saymıştır. ID 16 ve ID 22 için `watch_s` sıfırdır. `viewer = 1` kişinin izleyici eşiğini karşıladığını belirtir. Takip ID’leri her video için ayrı atanır.
+
+**Tahminleri kontrol etmek için:** [evaluation.csv](runs/evaluation.csv), ekrana bakıyor kararını elle yapılan etiketlemeyle karşılaştırır. `watch_gt_s` etiketlerden hesaplanan bakma süresini, `watch_pred_s` ise aynı etiketli kişiler için sistemin tahminini verir.
 
 ## 4. Değerlendirme (`evaluate.py`)
 
